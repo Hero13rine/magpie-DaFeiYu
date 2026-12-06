@@ -113,3 +113,31 @@ test('Antigravity hook feeds both clients and waits only for an actual question'
     rmSync(home, { recursive: true, force: true })
   }
 })
+
+test('only public commentary becomes a short-lived progress bubble', () => {
+  const now = Date.now()
+  const session = {source:'Codex', id:'bubble'}
+  const record = (type,payload) => onRecord(session,{timestamp:new Date(now).toISOString(),type,payload})
+  record('event_msg',{type:'task_started',turn_id:'t'})
+  const message = {type:'message',role:'assistant',phase:'commentary',content:[{type:'output_text',text:'正在检查附件'}]}
+  record('response_item',{...message,phase:'final_answer'})
+  record('response_item',{type:'reasoning'})
+  assert.equal(summarize([session],now).progress,'')
+  record('response_item',message)
+  assert.equal(summarize([session],now).progress,'正在检查附件')
+  assert.equal(summarize([session],now+17000).progress,'')
+  record('event_msg',{type:'task_complete',turn_id:'t'})
+  assert.equal(summarize([session],now).progress,'')
+})
+
+test('the pause badge links to the most recent waiting Codex chat', () => {
+  const now = Date.now()
+  const older = '12345678-abcd-4321-abcd-123456789abc'
+  const latest = '87654321-abcd-4321-abcd-123456789abc'
+  const row = (id,state,at,source='Codex') => ({id,source,state,at})
+  const {activeSources} = summarize([row(older,'waiting',now-1000),row(latest,'waiting',now-500),
+    row(older,'working',now),row(latest,'waiting',now,'Antigravity')],now)
+  assert.equal(activeSources.find(r=>r.source==='Codex').threadId,latest)
+  assert.equal(activeSources.find(r=>r.source==='Antigravity').threadId,undefined)
+  assert.equal(summarize([row(latest,'working',now)],now).activeSources[0].threadId,undefined)
+})

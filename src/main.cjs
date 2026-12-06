@@ -1,6 +1,10 @@
-const { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, screen, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, screen, shell, dialog } = require('electron');
 const { existsSync, readFileSync, writeFileSync, mkdirSync, mkdtempSync, renameSync } = require('node:fs');
 const path = require('node:path');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+const { stat } = require('node:fs/promises');
+const run = promisify(execFile);
 const { clampPetPosition } = require('./position.cjs');
 const { mergeCachedQuota } = require('./magpie.cjs');
 
@@ -13,7 +17,7 @@ const appIcon = path.join(__dirname, '../assets/tray-icon.png');
 const qaDirectory = process.env.DAFEIYU_QA_DIR || path.join(app.getPath('userData'), 'qa');
 const catalog = JSON.parse(readFileSync(path.join(__dirname, '../assets/catalog.json'), 'utf8'));
 const defaults = { size: 460, active: true, paused: false, locked: false, followTasks: true,
-  showBulbs: true, showQuotas: true, hiddenQuotas: {}, x: null, y: null };
+  showProgress: false, showBulbs: true, showQuotas: true, hiddenQuotas: {}, x: null, y: null };
 let settings = { ...defaults };
 let petWindow;
 let panelWindow;
@@ -33,6 +37,26 @@ const send = (channel, payload) => {
   for (const window of [petWindow, panelWindow]) if (window && !window.isDestroyed()) window.webContents.send(channel, payload);
 };
 const snapshot = () => ({ catalog, settings, activity, quota });
+
+let attaching = false;
+async function attachFiles(paths) {
+  if (process.platform !== 'darwin' || !Array.isArray(paths) || !paths.length) return;
+  if (attaching) return dialog.showErrorBox('蓝色大肥鱼', '正在递送上一批文件，请稍后重试。');
+  attaching = true;
+  try {
+    for (const file of paths) {
+      if (typeof file !== 'string' || !path.isAbsolute(file) || !(await stat(file)).isFile())
+        throw new Error('请拖入本机文件。');
+    }
+    if (paths.some(file => /\.(html?|xhtml|xht)$/i.test(file)))
+      throw new Error('此版本 Codex 会把网页文件打开为预览。请拖入其他类型的文件来创建附件对话。');
+    await run('/usr/bin/open', ['-b', 'com.openai.codex', ...paths], {timeout:15000});
+  } catch (error) {
+    dialog.showErrorBox('大肥鱼还没递出文件', error.stderr?.trim() || error.message);
+  } finally {
+    attaching = false;
+  }
+}
 
 function saveSettings() {
   mkdirSync(app.getPath('userData'), { recursive: true });
@@ -99,7 +123,7 @@ function play(name) {
 }
 
 function changeSetting(key, value) {
-  if (['active', 'paused', 'locked', 'followTasks', 'showBulbs', 'showQuotas'].includes(key) && typeof value === 'boolean') settings[key] = value;
+  if (['active', 'paused', 'locked', 'followTasks', 'showBulbs', 'showQuotas', 'showProgress'].includes(key) && typeof value === 'boolean') settings[key] = value;
   else if (key === 'size' && [360, 460, 560].includes(value)) settings.size = value;
   else if (key === 'hiddenQuotas' && value && typeof value === 'object' && !Array.isArray(value)) {
     settings.hiddenQuotas = Object.fromEntries(Object.entries(value)
@@ -125,6 +149,7 @@ function menuItems() {
     { type: 'separator' },
     { label: '额度与设置…', click: showPanel },
     { label: '跟随任务动作', type: 'checkbox', checked: settings.followTasks, click: item => changeSetting('followTasks', item.checked) },
+    { label: '显示 Codex 进度气泡', type: 'checkbox', checked: settings.showProgress, click: item => changeSetting('showProgress', item.checked) },
     { label: '显示任务状态图标', type: 'checkbox', checked: settings.showBulbs, click: item => changeSetting('showBulbs', item.checked) },
     { label: '显示账号额度', type: 'checkbox', checked: settings.showQuotas, click: item => changeSetting('showQuotas', item.checked) },
     { label: '随机玩耍', type: 'checkbox', checked: settings.active, click: item => changeSetting('active', item.checked) },
@@ -176,7 +201,7 @@ else {
     if (process.platform === 'win32') Menu.setApplicationMenu(null);
     try {
       const saved = JSON.parse(readFileSync(settingsPath(), 'utf8'));
-      for (const key of ['active', 'paused', 'locked', 'followTasks', 'showBulbs', 'showQuotas']) if (typeof saved[key] === 'boolean') settings[key] = saved[key];
+      for (const key of ['active', 'paused', 'locked', 'followTasks', 'showBulbs', 'showQuotas', 'showProgress']) if (typeof saved[key] === 'boolean') settings[key] = saved[key];
       if (saved.hiddenQuotas && typeof saved.hiddenQuotas === 'object' && !Array.isArray(saved.hiddenQuotas)) {
         settings.hiddenQuotas = Object.fromEntries(Object.entries(saved.hiddenQuotas)
           .filter(([id, hidden]) => typeof id === 'string' && id.length <= 240 && hidden === true)
@@ -206,6 +231,16 @@ else {
     tray.setToolTip('蓝色大肥鱼 · 任务伴侣');
     updateTray();
     const trusted = event => [petWindow, panelWindow].some(window => window && !window.isDestroyed() && event.sender === window.webContents);
+    ipcMain.handle('open-waiting-chat', async (event, id) => {
+      if (event.sender !== petWindow.webContents || typeof id !== 'string') return;
+      const waiting = activity.activeSources?.find(row => row.source === 'Codex' && row.state === 'waiting');
+      if (waiting?.threadId !== id) return;
+      try { await shell.openExternal('codex://threads/' + encodeURIComponent(id)); }
+      catch { dialog.showErrorBox('大肥鱼', '未能打开这条 Codex 对话。'); }
+    });
+    ipcMain.handle('attach-files', (event, paths) => {
+      if (event.sender === petWindow.webContents) return attachFiles(paths);
+    });
     ipcMain.handle('snapshot', event => trusted(event) ? snapshot() : null);
     ipcMain.handle('quota-refresh', event => trusted(event) ? refreshQuota(true) : null);
     ipcMain.on('panel', event => { if (trusted(event)) showPanel(); });

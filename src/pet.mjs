@@ -22,11 +22,19 @@ let lastInteractive;
 let failureCount = 0;
 window.petDiagnostics = { loaded: false, errors: [], played: [], transparent: false };
 
-let quotaKey;
+const renderedGroups = new Map();
+const orbitEpoch = performance.now();
+const completions = new Map();
 const selectedPeriods = new Map();
 const svgNamespace = 'http://www.w3.org/2000/svg';
 
-function describe() { renderQuota(); }
+const bubble = document.querySelector('#progress-bubble');
+function describe() {
+  const text = settings?.showProgress ? activity?.progress || '' : '';
+  if (bubble.firstElementChild.textContent !== text) bubble.firstElementChild.textContent = text;
+  bubble.hidden = !text;
+  renderQuota();
+}
 
 function renderQuota() {
   const container = document.querySelector('#account-quotas');
@@ -35,22 +43,47 @@ function renderQuota() {
   const sources = settings?.showBulbs === false ? [] : activity?.activeSources || [];
   const groups = [];
   for (const [id, source, icon] of [['codex','Codex','openai'],['antigravity','Antigravity','gemini-color']]) {
-    const state = sources.find(s => s.source === source);
+    const live = sources.find(s => s.source === source);
+    const completion = settings?.showBulbs !== false && completions.get(source);
+    const state = live || (completion && {state:'success', label:source + ' 已完成'});
     const entries = windows.filter(e => e.accountId === id).sort((a,b) => Number(a.period==='5h')-Number(b.period==='5h'));
     if (!entries.length && !state) continue;
     if (!entries.length) entries.push({icon,accountId:id,label:source,activityOnly:true});
-    groups.push({id,state,entries});
+    groups.push({id,state,entries,completion});
   }
-  const key = JSON.stringify(groups.map(g=>[g.id,g.state?.state,g.entries.map(e=>[e.key,e.period,e.available,e.remaining])]));
-  if (key === quotaKey) return;
-  quotaKey = key;
-  container.replaceChildren();
-  for (const group of groups) {
+  for (const [id, previous] of renderedGroups) {
+    if (groups.some(group => group.id === id)) continue;
+    previous.cluster.remove();
+    renderedGroups.delete(id);
+  }
+  for (const [indexInDock, group] of groups.entries()) {
+    const key = JSON.stringify([group.state?.state, group.state?.threadId, group.completion?.started,
+      group.entries.map(e => [e.key,e.period,e.available,e.remaining])]);
+    const previous = renderedGroups.get(group.id);
+    if (previous?.key === key) continue;
     const cluster = document.createElement('span');
     cluster.className = 'ring-cluster';
     cluster.dataset.state = group.state?.state || 'idle';
     cluster.dataset.provider = group.id;
+    if (['working','thinking'].includes(cluster.dataset.state)) {
+      const period = group.id === 'antigravity' ? 2260 : 2000;
+      const offset = group.id === 'antigravity' ? period * 0.38 : 0;
+      const elapsed = performance.now() - orbitEpoch + offset;
+      cluster.style.setProperty('--orbit-duration', period + 'ms');
+      cluster.style.setProperty('--orbit-delay', -(elapsed % period) + 'ms');
+    }
+    if (group.state?.state === 'success') {
+      cluster.style.setProperty('--finish-angle', group.completion.angle + 'deg');
+      cluster.style.setProperty('--finish-delay', (group.completion.started - performance.now()) + 'ms');
+    }
     for (const entry of group.entries) addRing(cluster, entry);
+    if (group.state?.state === 'success') {
+      const check = document.createElement('span');
+      check.className = 'finish-check';
+      check.textContent = '✓';
+      check.setAttribute('aria-hidden','true');
+      cluster.append(check);
+    }
     const readout = document.createElement('span');
     readout.className = 'ring-value';
     readout.setAttribute('aria-hidden','true');
@@ -77,7 +110,23 @@ function renderQuota() {
         if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); cycle(); }
       });
     }
-    container.append(cluster);
+    if (group.state?.threadId) {
+      const jump = document.createElement('button');
+      jump.className = 'open-waiting-chat interactive';
+      jump.type = 'button';
+      jump.title = '回到等待确认的 Codex 对话';
+      jump.setAttribute('aria-label', jump.title);
+      jump.addEventListener('keydown', event => event.stopPropagation());
+      jump.addEventListener('click', event => {
+        event.stopPropagation();
+        api.openWaitingChat(group.state.threadId);
+      });
+      cluster.setAttribute('role', 'group');
+      cluster.append(jump);
+    }
+    if (previous) previous.cluster.replaceWith(cluster);
+    else container.insertBefore(cluster, container.children[indexInDock] || null);
+    renderedGroups.set(group.id, {cluster,key});
   }
 }
 
@@ -165,6 +214,23 @@ function applySettings(value) {
 }
 
 api.on('activity', value => {
+  for (const [source, id] of [['Codex','codex'], ['Antigravity','antigravity']]) {
+    if (value.activeSources?.some(row => row.source === source)) {
+      clearTimeout(completions.get(source)?.timer);
+      completions.delete(source);
+      continue;
+    }
+    const end = value.latestTerminal?.[source];
+    const previous = activity?.activeSources?.find(row => row.source === source);
+    if (!previous || end?.state !== 'success' || end.at < previous.at) continue;
+    const ring = document.querySelector(`.ring-cluster[data-provider="${id}"] .account-quota`);
+    if (!ring) continue;
+    const transform = getComputedStyle(ring,'::after').transform;
+    const matrix = transform === 'none' ? new DOMMatrix() : new DOMMatrix(transform);
+    const angle = Math.atan2(matrix.b, matrix.a) * 180 / Math.PI;
+    const timer = setTimeout(() => { completions.delete(source); renderQuota(); }, 3500);
+    completions.set(source, {angle, started:performance.now(), timer});
+  }
   activity = value;
   if (!director) return;
   if (settings.followTasks) play(director.update(value));
@@ -179,7 +245,7 @@ api.on('play', name => {
 });
 api.on('cursor', point => {
   if (!director) return;
-  let interactive = dragging;
+  let interactive = dragging || stage.classList.contains('receiving');
   if (!interactive) {
     interactive = [...document.querySelectorAll('.interactive')].some(element => {
       const bounds = element.getBoundingClientRect();
@@ -198,6 +264,25 @@ api.on('cursor', point => {
   if (interactive !== lastInteractive) { api.interactive(interactive); lastInteractive = interactive; }
 });
 
+if (api.acceptsFileDrop) {
+  for (const type of ['dragenter','dragover']) {
+    stage.addEventListener(type, event => {
+      if (!event.dataTransfer.types.includes('Files')) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+      stage.classList.add('receiving');
+    });
+  }
+  stage.addEventListener('dragleave', event => {
+    if (!stage.contains(event.relatedTarget)) stage.classList.remove('receiving');
+  });
+  stage.addEventListener('drop', event => {
+    event.preventDefault();
+    stage.classList.remove('receiving');
+    const files = Array.from(event.dataTransfer.files);
+    if (files.length) api.attachFiles(files);
+  });
+}
 stage.addEventListener('pointerdown', event => {
   if (event.button !== 0) return;
   pointerStart = { x: event.screenX, y: event.screenY };

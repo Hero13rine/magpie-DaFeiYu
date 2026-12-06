@@ -40,6 +40,7 @@ export function onRecord(s, record) {
   const update = (state) => Object.assign(s, { state, at })
   if (record.type === 'event_msg') {
     if (p.type === 'task_started') {
+      s.progress = null
       s.turn = p.turn_id
       s.pending = new Set()
       s.asyncQuestions = new Set()
@@ -75,7 +76,11 @@ export function onRecord(s, record) {
     s.turn &&
     !terminal.has(s.state)
   ) {
-    if (p.type === 'function_call' || p.type === 'custom_tool_call') {
+    if (p.type === 'message' && p.role === 'assistant' && p.phase === 'commentary') {
+      const text = (p.content || []).filter(part => part.type === 'output_text' && typeof part.text === 'string')
+        .map(part => part.text).join(' ').replace(/\s+/g,' ').trim()
+      if (text) s.progress = {text:text.slice(0, 240), at}
+    } else if (p.type === 'function_call' || p.type === 'custom_tool_call') {
       if (/^(?:functions\.)?request_user_input(?:_async)?$/.test(p.name)) {
         s.pending.add(p.call_id)
         if (p.name.endsWith('_async')) s.asyncQuestions.add(p.call_id)
@@ -126,6 +131,7 @@ async function advance(path, s, size) {
       tail = lines.pop()
       for (const line of lines) {
         if (
+          !line.slice(0,480).includes('"role":"assistant"') &&
           !(s.asyncQuestions?.size && line.slice(0,480).includes('<send_user_message_question_reply>')) &&
           !/"type"\s*:\s*"(task_started|task_complete|turn_aborted|exec_command_begin|exec_command_end|patch_apply_begin|patch_apply_end|error|token_count|function_call|custom_tool_call|function_call_output|custom_tool_call_output)"/.test(
             line.slice(0, 480)
@@ -172,10 +178,18 @@ export function summarize(rows, now = Date.now()) {
   return {
     local: true,
     state: first?.state || 'idle',
+    progress: visible.filter(r => r.source === 'Codex' && !terminal.has(r.state) && r.progress && now-r.progress.at < 16000)
+      .sort((a,b) => b.progress.at-a.progress.at)[0]?.progress?.text || '',
     eventId: first ? first.source + ':' + first.id + ':' + first.at : '',
+    latestTerminal: Object.fromEntries([...new Set(visible.map(r => r.source))].flatMap(source => {
+      const last = visible.filter(r => r.source === source && terminal.has(r.state)).sort((a,b) => b.at - a.at)[0];
+      return last ? [[source, {state:last.state, at:last.at}]] : [];
+    })),
     activeSources: [...new Set(visible.filter(r => !terminal.has(r.state)).map(r => r.source))].map(source => {
       const row = visible.find(r => r.source === source && !terminal.has(r.state));
-      return {source, state: row.state, label: source + ' ' + labels[row.state]};
+      const threadId = source === 'Codex' && row.state === 'waiting' &&
+        /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(row.id) ? row.id : undefined;
+      return {source, state: row.state, threadId, at:row.at, label: source + ' ' + labels[row.state]};
     }),
     label: summaries.join(' · ') || '空闲',
     available: true,
