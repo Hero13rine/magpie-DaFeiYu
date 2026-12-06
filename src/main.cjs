@@ -26,6 +26,24 @@ let reader;
 let quota = { ok: false, windows: [], error: '正在读取订阅额度…', observedAt: null };
 let cachedQuota = null;
 let activity = { state: 'unknown', label: '正在读取任务状态', available: false, activeCount: 0 };
+let dshBalance = '';
+let nextBalanceCheck = 0;
+let balancePending = false;
+async function refreshDshBalance() {
+  if (process.platform !== 'darwin' || !settings.showQuotas || !settings.showBulbs ||
+      !activity.activeSources?.some(row => row.source === 'DSH') ||
+      balancePending || Date.now() < nextBalanceCheck) return;
+  balancePending = true;
+  try {
+    const {stdout} = await run('/usr/bin/ruby', [path.join(__dirname,'dsh-balance.rb')], {timeout:14000});
+    dshBalance = JSON.parse(stdout).join(' · ');
+  } catch {
+    dshBalance = '';
+  } finally {
+    nextBalanceCheck = Date.now() + 60000;
+    balancePending = false;
+  }
+}
 let quotaQuery;
 let lastQuotaAttempt = 0;
 let dragState;
@@ -99,7 +117,6 @@ function guardWindow(window) {
 
 function showPet() {
   petWindow.showInactive();
-  app.dock?.hide();
   send('settings', settings);
   updateTray();
 }
@@ -159,7 +176,7 @@ function menuItems() {
     { label: '大小', submenu: [[360, '小'], [460, '中'], [560, '大']].map(([size, label]) => ({ label, type: 'radio',
       checked: settings.size === size, click: () => changeSetting('size', size) })) },
     { label: petWindow?.isVisible() ? '隐藏桌宠' : '显示桌宠', click: () => {
-      if (petWindow.isVisible()) { petWindow.hide(); app.dock?.show(); petWindow.webContents.send('settings', { ...settings, paused: true }); }
+      if (petWindow.isVisible()) { petWindow.hide(); petWindow.webContents.send('settings', { ...settings, paused: true }); }
       else showPet();
       updateTray();
     } },
@@ -197,7 +214,7 @@ else {
   app.on('second-instance', () => { if (petWindow) showPet(); });
   app.on('activate', () => { if (petWindow && !petWindow.isDestroyed() && !petWindow.isVisible()) showPet(); });
   app.whenReady().then(async () => {
-    if (process.platform === 'darwin') app.dock?.hide();
+    if (process.platform === 'darwin') app.setActivationPolicy('accessory');
     if (process.platform === 'win32') Menu.setApplicationMenu(null);
     try {
       const saved = JSON.parse(readFileSync(settingsPath(), 'utf8'));
@@ -219,7 +236,7 @@ else {
       webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: true } });
     guardWindow(petWindow);
     petWindow.setAlwaysOnTop(true, 'floating');
-    if (process.platform === 'darwin') petWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false });
+    if (process.platform === 'darwin') petWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false, skipTransformProcessType: true });
     petWindow.setIgnoreMouseEvents(true, { forward: true });
     petWindow.loadFile(path.join(__dirname, 'pet.html'));
     petWindow.once('ready-to-show', showPet);
@@ -288,7 +305,7 @@ else {
     const updateActivity = async () => {
       if (activityPending) return;
       activityPending = true;
-      try { activity = await reader.read(); send('activity', activity); updateTray(); }
+      try { activity = await reader.read(); void refreshDshBalance(); activity.dshBalance = dshBalance; send('activity', activity); updateTray(); }
       finally { activityPending = false; }
     };
     updateActivity();

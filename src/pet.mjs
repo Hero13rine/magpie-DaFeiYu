@@ -36,20 +36,30 @@ function describe() {
   renderQuota();
 }
 
+const providers = [
+  {id:'codex', source:'Codex', icon:'openai', period:2000, phase:0},
+  {id:'antigravity', source:'Antigravity', icon:'gemini-color', period:2260, phase:.38},
+  {id:'dsh', source:'DSH', icon:'deepseek-color', period:2120, phase:.7},
+];
+
 function renderQuota() {
   const container = document.querySelector('#account-quotas');
   const windows = settings?.showQuotas === false ? [] : quotaEntries(quota, activity)
     .filter(e => e.kind === 'subscription' && settings?.hiddenQuotas?.[e.key] !== true);
   const sources = settings?.showBulbs === false ? [] : activity?.activeSources || [];
   const groups = [];
-  for (const [id, source, icon] of [['codex','Codex','openai'],['antigravity','Antigravity','gemini-color']]) {
+  for (const provider of providers) {
+    const {id, source, icon} = provider;
     const live = sources.find(s => s.source === source);
     const completion = settings?.showBulbs !== false && completions.get(source);
     const state = live || (completion && {state:'success', label:source + ' 已完成'});
     const entries = windows.filter(e => e.accountId === id).sort((a,b) => Number(a.period==='5h')-Number(b.period==='5h'));
     if (!entries.length && !state) continue;
     if (!entries.length) entries.push({icon,accountId:id,label:source,activityOnly:true});
-    groups.push({id,state,entries,completion});
+    if (id === 'dsh' && settings?.showQuotas && entries[0].activityOnly) {
+      entries[0].balanceText = activity?.dshBalance || '—';
+    }
+    groups.push({id,state,entries,completion,provider});
   }
   for (const [id, previous] of renderedGroups) {
     if (groups.some(group => group.id === id)) continue;
@@ -58,7 +68,7 @@ function renderQuota() {
   }
   for (const [indexInDock, group] of groups.entries()) {
     const key = JSON.stringify([group.state?.state, group.state?.threadId, group.completion?.started,
-      group.entries.map(e => [e.key,e.period,e.available,e.remaining])]);
+      group.entries.map(e => [e.key,e.period,e.available,e.remaining,e.balanceText])]);
     const previous = renderedGroups.get(group.id);
     if (previous?.key === key) continue;
     const cluster = document.createElement('span');
@@ -66,8 +76,8 @@ function renderQuota() {
     cluster.dataset.state = group.state?.state || 'idle';
     cluster.dataset.provider = group.id;
     if (['working','thinking'].includes(cluster.dataset.state)) {
-      const period = group.id === 'antigravity' ? 2260 : 2000;
-      const offset = group.id === 'antigravity' ? period * 0.38 : 0;
+      const {period,phase} = group.provider;
+      const offset = period * phase;
       const elapsed = performance.now() - orbitEpoch + offset;
       cluster.style.setProperty('--orbit-duration', period + 'ms');
       cluster.style.setProperty('--orbit-delay', -(elapsed % period) + 'ms');
@@ -95,8 +105,8 @@ function renderQuota() {
       const e = group.entries[index];
       selectedPeriods.set(group.id, e.period);
       cluster.dataset.selected = e.period || '';
-      readout.textContent = e.activityOnly ? '' : e.available ? e.text : '—';
-      const title = [e.label, e.activityOnly ? '' : e.available ? '剩余 '+e.text : '额度待刷新',
+      readout.textContent = e.balanceText ?? (e.activityOnly ? '' : e.available ? e.text : '—');
+      const title = [e.label, e.balanceText && (e.balanceText === '—' ? '余额待刷新' : '余额 '+e.balanceText), e.activityOnly ? '' : e.available ? '剩余 '+e.text : '额度待刷新',
         group.state?.label, selectable ? '单击切换额度窗口' : ''].filter(Boolean).join(' · ');
       cluster.title = title;
       cluster.setAttribute('aria-label',title);
@@ -214,7 +224,7 @@ function applySettings(value) {
 }
 
 api.on('activity', value => {
-  for (const [source, id] of [['Codex','codex'], ['Antigravity','antigravity']]) {
+  for (const {source,id} of providers) {
     if (value.activeSources?.some(row => row.source === source)) {
       clearTimeout(completions.get(source)?.timer);
       completions.delete(source);

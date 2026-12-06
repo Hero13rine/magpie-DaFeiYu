@@ -79,3 +79,8 @@ video { filter: saturate(1.48) brightness(1.065) contrast(1.035); }
   padding:0; border:0; border-radius:50%; background:transparent; cursor:pointer;
 }
 .open-waiting-chat:focus-visible { outline:2px solid #bc8b35; }
+
+.ring-cluster[data-provider="dsh"] .ring-value {
+  inset:auto; width:max-content; min-width:25px; border-radius:8px;
+  background:#f9fcff; padding:2px; color:#325798; white-space:nowrap;
+}

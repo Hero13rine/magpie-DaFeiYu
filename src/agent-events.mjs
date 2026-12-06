@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 
+import { DshReader } from './dsh-activity.mjs'
 import { googleAccount, queryGoogleWindows } from './google-limits.mjs'
 import { queryLimits } from './codex-limits.mjs'
 
@@ -202,6 +203,7 @@ export function summarize(rows, now = Date.now()) {
 export class ActivityReader {
   sessions = new Map()
   ag = new Map()
+  dsh = new DshReader(join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'sessions'))
   async read() {
     const rows = new Map()
     try {
@@ -227,6 +229,7 @@ export class ActivityReader {
         rows.set('Codex:' + s.id, s)
       }
     } catch {}
+    for (const row of await this.dsh.read()) rows.set('DSH:' + row.id, row)
     const signals = await hookStates()
     // The database supplies native busy status even for a session started before hooks were installed.
     const db = join(
