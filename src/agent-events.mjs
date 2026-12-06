@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 
+import { readAgUsage } from './ag-usage.mjs'
 import { queryLimits } from './codex-limits.mjs'
 
 const run = promisify(execFile)
@@ -313,6 +314,7 @@ export async function readQuota(force = false) {
     })
   }
   return {
+    agUsage: await readAgUsage(),
     ok: windows.length > 0,
     accounts: [account],
     windows,

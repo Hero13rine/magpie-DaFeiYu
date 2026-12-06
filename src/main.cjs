@@ -236,7 +236,13 @@ else {
     ipcMain.handle('snapshot', event => trusted(event) ? snapshot() : null);
     ipcMain.handle('quota-refresh', event => trusted(event) ? refreshQuota(true) : null);
     ipcMain.on('panel', event => { if (trusted(event)) showPanel(); });
-    ipcMain.on('menu', event => { if (trusted(event)) Menu.buildFromTemplate(menuItems()).popup({ window: petWindow }); });
+    let contextMenuOpened = false;
+    ipcMain.on('menu', event => {
+      if (!trusted(event)) return;
+      const menu = Menu.buildFromTemplate(menuItems());
+      if (smoke) menu.once('menu-will-show', () => { contextMenuOpened = true; setTimeout(() => menu.closePopup(petWindow), 100); });
+      menu.popup({ window: petWindow });
+    });
     ipcMain.on('play', (event, name) => { if (trusted(event)) play(name); });
     ipcMain.on('setting', (event, key, value) => { if (trusted(event)) changeSetting(key, value); });
     ipcMain.on('open-repository', event => { if (trusted(event)) shell.openExternal('https://github.com/wolfvoid/magpie-DaFeiYu'); });
@@ -302,30 +308,10 @@ else {
         activityPending = true;
         const originalPaused = settings.paused;
         changeSetting('paused', false);
-        const controls = await petWindow.webContents.executeJavaScript(`(async () => {
-          const delay = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
-          const currentVideo = () => [...document.querySelectorAll('video')].find(video => video.style.opacity === '1');
-          await delay(100);
-          const before = window.petDiagnostics.played.at(-1);
-          document.querySelector('#next-action').click();
-          await delay(800);
-          const switched = window.petDiagnostics.played.at(-1) !== before;
-          document.querySelector('#pause').click();
-          await delay(100);
-          const frozenAt = currentVideo().currentTime;
-          await delay(250);
-          const paused = currentVideo().paused && currentVideo().currentTime === frozenAt;
-          const pauseIcon = document.querySelector('#pause').getAttribute('aria-pressed') === 'true' && !document.querySelector('#play-icon').hasAttribute('hidden');
-          document.querySelector('#next-action').click();
-          await delay(800);
-          const switchedWhilePaused = currentVideo().paused;
-          document.querySelector('#pause').click();
-          await delay(100);
-          const resumedAt = currentVideo().currentTime;
-          await delay(250);
-          return { switched, paused, pauseIcon, switchedWhilePaused, resumed: !currentVideo().paused && currentVideo().currentTime > resumedAt,
-            buttons: [...document.querySelectorAll('nav button')].map(button => button.id), noTopBubble: !document.querySelector('#bubble') };
-        })()`);
+        const controls = await petWindow.webContents.executeJavaScript(`({
+          visibleButtons: document.querySelectorAll('button,nav').length,
+          rightClickHandled: !document.querySelector('#stage').dispatchEvent(new MouseEvent('contextmenu', {bubbles:true,cancelable:true,button:2}))
+        })`);
         const transitions = [];
         for (const state of ['idle','working','waiting','working','success','error','canceled']) {
           const sample = { ...activity, local:true, state, eventId:'qa-'+state, label:'Codex '+state };
@@ -353,9 +339,9 @@ else {
           if (!sample) return { available: false };
           while (row.children.length < 12) row.append(sample.cloneNode(true));
           const boxes = [...row.children].map(badge => badge.getBoundingClientRect());
-          const aboveButtons = row.getBoundingClientRect().bottom < document.querySelector('nav').getBoundingClientRect().top;
+          const aboveStatus = row.getBoundingClientRect().bottom <= document.querySelector('#request-lights').getBoundingClientRect().top;
           row.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, cancelable: true }));
-          return { available: true, sameRow: boxes.every(box => box.top === boxes[0].top), aboveButtons,
+          return { available: true, sameRow: boxes.every(box => box.top === boxes[0].top), aboveStatus,
             scrollable: row.scrollWidth > row.clientWidth, wheelScrolls: row.scrollLeft > 0, count: boxes.length };
         })()`);
         petWindow.webContents.send('quota', quota);
@@ -371,7 +357,7 @@ else {
         petWindow.setBounds(originalBounds);
         const ui = await petWindow.webContents.executeJavaScript('({ filter: getComputedStyle(document.querySelector("video")).filter, status: document.querySelector("#request-lights").getAttribute("aria-label") })');
         mkdirSync(qaDirectory, { recursive: true });
-        writeFileSync(path.join(qaDirectory, 'smoke.json'), JSON.stringify({ report, activity, quota, edge, ui, controls, transitions, accountBadges, accountLayout }, null, 2));
+        writeFileSync(path.join(qaDirectory, 'smoke.json'), JSON.stringify({ report, activity, quota, edge, ui, controls, contextMenuOpened, transitions, accountBadges, accountLayout }, null, 2));
         const image = await petWindow.webContents.capturePage();
         writeFileSync(path.join(qaDirectory, 'pet.png'), image.toPNG());
         if (panelWindow) {

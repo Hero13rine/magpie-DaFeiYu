@@ -28,13 +28,7 @@ function describe() {
   renderQuota();
   lights.textContent = activity?.label || '读取任务状态中';
   lights.title = lights.textContent;
-  const label = settings.paused ? '继续动画' : '暂停动画';
-  const button = document.querySelector('#pause');
-  button.title = label;
-  button.setAttribute('aria-label', label);
-  button.setAttribute('aria-pressed', String(settings.paused));
-  document.querySelector('#pause-icon').toggleAttribute('hidden', settings.paused);
-  document.querySelector('#play-icon').toggleAttribute('hidden', !settings.paused);
+
 }
 
 function renderQuota() {
@@ -109,7 +103,6 @@ async function play(name) {
     clearTimeout(timeout);
     if (request !== generation) return;
     window.petDiagnostics.errors.push(error.message);
-    document.querySelector('#next-action').title = '动画暂不可用，点击换一个动作';
     if (++failureCount < 3) animationTimer = setTimeout(() => play(director.select(director.catalog.idle[0])), 1000);
   }
 }
@@ -188,10 +181,7 @@ stage.addEventListener('lostpointercapture', () => {
   if (dragging) { api.drag('end'); dragging = false; }
   pointerStart = null;
 });
-document.addEventListener('contextmenu', event => { event.preventDefault(); api.menu(); });
-document.querySelector('#next-action').onclick = () => play(director.select(director.program(), true, true));
-document.querySelector('#pause').onclick = () => api.setting('paused', !settings.paused);
-document.querySelector('#menu').onclick = () => api.menu();
+stage.addEventListener('contextmenu', event => { event.preventDefault(); api.menu(); });
 const dock = document.querySelector('#dock');
 new ResizeObserver(() => api.resize(dock.offsetTop + dock.offsetHeight + 8)).observe(dock);
 const initial = await api.getSnapshot();

@@ -8,6 +8,7 @@ function mergeCachedQuota(previous, fallback) {
       ...(account.kind === 'balance' ? { balance: account.balance ?? fallback.accounts?.find(item => item.accountId === account.accountId)?.balance ?? null } : {}),
     })),
     windows: previous.windows.map(window => ({ ...window, cached: true })),
+    agUsage: fallback.agUsage,
     usage: fallback.usage ?? previous.usage,
     cachedAt: previous.observedAt,
     observedAt: fallback.observedAt,
