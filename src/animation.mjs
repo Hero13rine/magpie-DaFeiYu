@@ -11,6 +11,7 @@ export class AnimationDirector {
     this.recent = [];
     this.recentPrograms = [];
     this.workClips = 0;
+    this.statusActions = new Set(Object.values(catalog.states).flat());
     this.programs = new Set(catalog.categories.flatMap(category => category.actions));
     this.lightActions = ['悠闲哼歌', '超大伸懒腰', '女仆屈膝礼仪', '照镜子',
       '摇扇纳凉', '用鲸鱼尾巴拍打地面', '小幅度原地360度旋转展示', '原地专心玩魔方',
@@ -27,7 +28,10 @@ export class AnimationDirector {
     return name;
   }
   update(activity) {
+    const changed = this.activity.state !== activity.state ||
+      (activity.state === 'success' && activity.eventId !== this.activity.eventId);
     this.activity = activity;
+    if (activity.local && changed && !this.paused) return this.next();
     return this.current ? null : this.next();
   }
   pick(pool) {
@@ -37,7 +41,8 @@ export class AnimationDirector {
   }
   program() {
     const categories = this.catalog.categories.map(category => ({ ...category,
-      actions: category.actions.filter(name => name !== this.current && !this.recentPrograms.includes(name)),
+      actions: category.actions.filter(name => name !== this.current && !this.recentPrograms.includes(name) &&
+        (!this.activity.local || !this.statusActions.has(name))),
     })).filter(category => category.actions.length && category.weight > 0);
     if (!categories.length) return this.pick(this.catalog.idle);
     let roll = this.random() * categories.reduce((sum, category) => sum + category.weight, 0);
@@ -54,6 +59,10 @@ export class AnimationDirector {
     if (state === 'success' && this.activity.eventId && this.activity.eventId !== this.lastCelebration) {
       this.lastCelebration = this.activity.eventId;
       return this.select('放烟花');
+    }
+    if (state === 'canceled') return this.select(this.catalog.idle[0]);
+    if (this.activity.local && ['thinking','working','waiting','error'].includes(state)) {
+      return this.select(this.pick(this.catalog.states[state]));
     }
     const pool = state === 'success' ? null : this.catalog.states[state];
     if (pool?.length) {

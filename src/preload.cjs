@@ -9,7 +9,6 @@ contextBridge.exposeInMainWorld('pet', {
   setting: (key, value) => ipcRenderer.send('setting', key, value),
   drag: phase => ipcRenderer.send('drag', phase),
   interactive: value => ipcRenderer.send('interactive', value),
-  openMagpie: () => ipcRenderer.send('open-magpie'),
   openRepository: () => ipcRenderer.send('open-repository'),
   resize: height => ipcRenderer.send('resize', height),
   on: (channel, callback) => {

@@ -7,8 +7,8 @@ let lastQuota;
 let settings = { hiddenQuotas: {} };
 
 function renderActivity(activity) {
-  document.querySelector('#activity').textContent = activity.label + (activity.activeCount > 1 ? ` · ${activity.activeCount} 个请求` : '');
-  document.querySelector('#scope').textContent = activity.available ? '本机 Magpie' : '状态未知';
+  document.querySelector('#activity').textContent = activity.label;
+  document.querySelector('#scope').textContent = activity.available ? '本机任务' : '状态未知';
 }
 
 function renderQuota(quota) {
@@ -95,7 +95,7 @@ function renderQuota(quota) {
   }
   const stale = quota.observedAt && Date.now() - quota.observedAt > 240000;
   document.querySelector('#quota-time').textContent = quota.observedAt ?
-    `${quota.ok ? (quota.cachedAt ? '显示最近成功缓存' : 'Magpie 缓存 · 订阅额度 / API 余额') : '查询未成功'} · ${new Date(quota.observedAt).toLocaleTimeString('zh-CN')}${stale ? ' · 请刷新' : ''}。每 30 秒同步；右侧开关控制桌面徽章。` : '正在读取 Magpie 额度…';
+    `${quota.ok ? (quota.cachedAt ? '显示最近成功缓存' : 'Codex 订阅额度') : '查询未成功'} · ${new Date(quota.observedAt).toLocaleTimeString('zh-CN')}${stale ? ' · 请刷新' : ''}。定期刷新；右侧开关控制桌面徽章。` : '正在读取订阅额度…';
   document.querySelector('#usage').textContent = quota.usage ? `Magpie 今日：${quota.usage.calls} 次请求 · ${quota.usage.errors} 次错误（按 Magpie 统计口径）` : '';
 }
 
@@ -124,7 +124,6 @@ document.querySelector('#refresh').onclick = async () => {
   try { renderQuota(await api.refreshQuota()); }
   finally { button.disabled = false; button.textContent = '刷新'; }
 };
-document.querySelector('#open-magpie').onclick = () => api.openMagpie();
 document.querySelector('#repository').onclick = event => { event.preventDefault(); api.openRepository(); };
 document.querySelector('#search').oninput = filterActions;
 document.querySelector('#size').onchange = event => api.setting('size', Number(event.target.value));

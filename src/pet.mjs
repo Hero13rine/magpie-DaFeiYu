@@ -26,26 +26,8 @@ window.petDiagnostics = { loaded: false, errors: [], played: [], transparent: fa
 function describe() {
   lights.dataset.visible = String(settings?.showBulbs !== false);
   renderQuota();
-  const requests = activity.available && Number.isInteger(activity.activeCount) ? Math.max(0, activity.activeCount) : 0;
-  const description = activity.available ? requests ? `Magpie：${requests} 个进行中的请求（含排队）` : activity.label : 'Magpie 未连接，状态未知';
-  lights.title = description;
-  lights.setAttribute('aria-label', description);
-  lights.classList.toggle('unavailable', !activity.available);
-  if (lights.dataset.count !== String(requests)) {
-    lights.replaceChildren();
-    for (let index = 0; index < Math.min(8, Math.max(1, requests)); index++) {
-      const bulb = document.querySelector('#bulb-template').content.firstElementChild.cloneNode(true);
-      bulb.classList.toggle('lit', requests > 0);
-      lights.append(bulb);
-    }
-    if (requests > 8) {
-      const more = document.createElement('span');
-      more.className = 'bulb-more';
-      more.textContent = `+${requests - 8}`;
-      lights.append(more);
-    }
-    lights.dataset.count = String(requests);
-  }
+  lights.textContent = activity?.label || '读取任务状态中';
+  lights.title = lights.textContent;
   const label = settings.paused ? '继续动画' : '暂停动画';
   const button = document.querySelector('#pause');
   button.title = label;
@@ -81,7 +63,7 @@ function renderQuota() {
     }
     const value = document.createElement('span');
     value.className = 'account-value';
-    value.textContent = account.kind === 'balance' && !account.available ? '?' : account.text;
+    value.textContent = account.windowName ? account.windowName+' '+account.text : account.text;
     badge.append(value);
     badge.title = `${account.label} · ${account.active ? '正在使用' : '当前未确认有请求使用'} · ${account.available ? '剩余 ' + account.text + (account.kind === 'balance' ? '（Magpie 缓存余额）' : '') : account.kind === 'balance' ? '余额待刷新' : '额度待刷新'}`;
     badge.setAttribute('aria-label', badge.title);

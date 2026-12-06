@@ -34,3 +34,5 @@ button:focus-visible { outline: 2px solid #517ddd; }
 .account-label { padding: 2px 5px; border-radius: 7px; background: #e8f0fa; color: #7186a3; font-size: 9px; font-weight: 600; line-height: 1.1; }
 .account-quota.active { color: #c63f54; background: #fff0f2; border-color: #edb4be; }
 .account-quota.unavailable:not(.active) { color: #8898aa; }
+
+#request-lights { max-width: 66vw; padding: 4px 8px; border-radius: 10px; background: #f4faffee; color: #254061; font: 600 12px system-ui; }

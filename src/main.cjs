@@ -1,9 +1,8 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, Tray, nativeImage, screen, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, screen, shell } = require('electron');
 const { existsSync, readFileSync, writeFileSync, mkdirSync, mkdtempSync, renameSync } = require('node:fs');
 const path = require('node:path');
 const { clampPetPosition } = require('./position.cjs');
 const { mergeCachedQuota } = require('./magpie.cjs');
-const { magpieAppCandidates } = require('./platform.cjs');
 
 const smoke = process.argv.includes('--smoke-test');
 app.setName('蓝色大肥鱼');
@@ -20,7 +19,7 @@ let petWindow;
 let panelWindow;
 let tray;
 let reader;
-let quota = { ok: false, windows: [], error: '正在连接 Magpie…', observedAt: null };
+let quota = { ok: false, windows: [], error: '正在读取订阅额度…', observedAt: null };
 let cachedQuota = null;
 let activity = { state: 'unknown', label: '正在读取任务状态', available: false, activeCount: 0 };
 let quotaQuery;
@@ -121,16 +120,15 @@ function changeSetting(key, value) {
 
 function menuItems() {
   return [
-    { label: '蓝色大肥鱼 · Magpie 伴侣', enabled: false },
+    { label: '蓝色大肥鱼 · 任务伴侣', enabled: false },
     { label: activity.label, enabled: false },
     { type: 'separator' },
     { label: '点播全部动作', submenu: catalog.categories.map(category => ({ label: category.id,
       submenu: category.actions.map(name => ({ label: name, click: () => play(name) })) })) },
     { type: 'separator' },
     { label: '额度与设置…', click: showPanel },
-    { label: '打开 Magpie', click: openMagpie },
-    { label: '跟随 Magpie 请求', type: 'checkbox', checked: settings.followTasks, click: item => changeSetting('followTasks', item.checked) },
-    { label: '显示请求灯泡', type: 'checkbox', checked: settings.showBulbs, click: item => changeSetting('showBulbs', item.checked) },
+    { label: '跟随任务动作', type: 'checkbox', checked: settings.followTasks, click: item => changeSetting('followTasks', item.checked) },
+    { label: '显示任务状态文字', type: 'checkbox', checked: settings.showBulbs, click: item => changeSetting('showBulbs', item.checked) },
     { label: '显示账号额度', type: 'checkbox', checked: settings.showQuotas, click: item => changeSetting('showQuotas', item.checked) },
     { label: '随机玩耍', type: 'checkbox', checked: settings.active, click: item => changeSetting('active', item.checked) },
     { label: '暂停动画', type: 'checkbox', checked: settings.paused, click: item => changeSetting('paused', item.checked) },
@@ -150,20 +148,12 @@ function menuItems() {
 
 function updateTray() { tray?.setContextMenu(Menu.buildFromTemplate(menuItems())); }
 
-async function openMagpie() {
-  const target = magpieAppCandidates().find(existsSync);
-  const error = target ? await shell.openPath(target) : '未在默认安装目录找到 Magpie，请从开始菜单或应用程序手动打开。';
-  if (error) await dialog.showMessageBox({
-    type: 'info', title: '打开 Magpie', message: '请手动启动 Magpie', detail: error,
-  });
-}
-
 async function refreshQuota(force = false) {
   if (quotaQuery) return quotaQuery;
   if (!force && Date.now() - lastQuotaAttempt < 30000) return quota;
   lastQuotaAttempt = Date.now();
-  const { readQuota } = await import('./magpie.mjs');
-  quotaQuery = readQuota().then(result => {
+  const { readQuota } = await import('./agent-events.mjs');
+  quotaQuery = readQuota(force).then(result => {
     quota = result.ok ? result : mergeCachedQuota(cachedQuota, result);
     if (quota.ok) cachedQuota = quota;
     send('quota', quota);
@@ -240,16 +230,15 @@ else {
       nativeImage.createFromPath(appIcon).resize({ width: 32, height: 32 }));
     if (process.platform === 'darwin') tray.setTitle('🐋');
     else tray.on('click', showPanel);
-    tray.setToolTip('蓝色大肥鱼 · Magpie 伴侣');
+    tray.setToolTip('蓝色大肥鱼 · 任务伴侣');
     updateTray();
     const trusted = event => [petWindow, panelWindow].some(window => window && !window.isDestroyed() && event.sender === window.webContents);
     ipcMain.handle('snapshot', event => trusted(event) ? snapshot() : null);
-    ipcMain.handle('quota-refresh', event => trusted(event) ? refreshQuota() : null);
+    ipcMain.handle('quota-refresh', event => trusted(event) ? refreshQuota(true) : null);
     ipcMain.on('panel', event => { if (trusted(event)) showPanel(); });
     ipcMain.on('menu', event => { if (trusted(event)) Menu.buildFromTemplate(menuItems()).popup({ window: petWindow }); });
     ipcMain.on('play', (event, name) => { if (trusted(event)) play(name); });
     ipcMain.on('setting', (event, key, value) => { if (trusted(event)) changeSetting(key, value); });
-    ipcMain.on('open-magpie', event => { if (trusted(event)) openMagpie(); });
     ipcMain.on('open-repository', event => { if (trusted(event)) shell.openExternal('https://github.com/wolfvoid/magpie-DaFeiYu'); });
     ipcMain.on('resize', (event, height) => {
       if (event.sender !== petWindow.webContents || !Number.isFinite(height) || dragState) return;
@@ -284,7 +273,7 @@ else {
         persistPosition();
       }
     });
-    const { ActivityReader } = await import('./magpie.mjs');
+    const { ActivityReader } = await import('./agent-events.mjs');
     reader = new ActivityReader();
     let activityPending = false;
     const updateActivity = async () => {
@@ -294,7 +283,7 @@ else {
       finally { activityPending = false; }
     };
     updateActivity();
-    timers.push(setInterval(updateActivity, 2000));
+    timers.push(setInterval(updateActivity, 1000));
     timers.push(setInterval(() => refreshQuota(), 30000));
     timers.push(setInterval(moveTick, 16));
     timers.push(setInterval(() => {
@@ -337,11 +326,14 @@ else {
           return { switched, paused, pauseIcon, switchedWhilePaused, resumed: !currentVideo().paused && currentVideo().currentTime > resumedAt,
             buttons: [...document.querySelectorAll('nav button')].map(button => button.id), noTopBubble: !document.querySelector('#bubble') };
         })()`);
-        const bulbs = [];
-        for (const count of [0, 1, 3, 7]) {
-          petWindow.webContents.send('activity', { ...activity, available: true, activeCount: count });
-          await new Promise(resolve => setTimeout(resolve, 100));
-          bulbs.push({ requests: count, lit: await petWindow.webContents.executeJavaScript('document.querySelectorAll(".bulb.lit").length') });
+        const transitions = [];
+        for (const state of ['idle','working','waiting','working','success','error','canceled']) {
+          const sample = { ...activity, local:true, state, eventId:'qa-'+state, label:'Codex '+state };
+          petWindow.webContents.send('activity', sample);
+          await new Promise(resolve => setTimeout(resolve, 600));
+          const video = await petWindow.webContents.executeJavaScript(
+            "decodeURIComponent([...document.querySelectorAll('video')].find(v=>v.style.opacity==='1').currentSrc.split('/').pop())");
+          transitions.push({state, video});
         }
         const accountBadges = [];
         for (const count of [0, 1, quota.accounts?.length || 0]) {
@@ -379,7 +371,7 @@ else {
         petWindow.setBounds(originalBounds);
         const ui = await petWindow.webContents.executeJavaScript('({ filter: getComputedStyle(document.querySelector("video")).filter, status: document.querySelector("#request-lights").getAttribute("aria-label") })');
         mkdirSync(qaDirectory, { recursive: true });
-        writeFileSync(path.join(qaDirectory, 'smoke.json'), JSON.stringify({ report, activity, quota, edge, ui, controls, bulbs, accountBadges, accountLayout }, null, 2));
+        writeFileSync(path.join(qaDirectory, 'smoke.json'), JSON.stringify({ report, activity, quota, edge, ui, controls, transitions, accountBadges, accountLayout }, null, 2));
         const image = await petWindow.webContents.capturePage();
         writeFileSync(path.join(qaDirectory, 'pet.png'), image.toPNG());
         if (panelWindow) {
