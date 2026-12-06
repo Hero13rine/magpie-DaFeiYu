@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 
-import { readAgUsage } from './ag-usage.mjs'
+import { googleAccount, queryGoogleWindows } from './google-limits.mjs'
 import { queryLimits } from './codex-limits.mjs'
 
 const run = promisify(execFile)
@@ -173,6 +173,10 @@ export function summarize(rows, now = Date.now()) {
     local: true,
     state: first?.state || 'idle',
     eventId: first ? first.source + ':' + first.id + ':' + first.at : '',
+    activeSources: [...new Set(visible.filter(r => !terminal.has(r.state)).map(r => r.source))].map(source => {
+      const row = visible.find(r => r.source === source && !terminal.has(r.state));
+      return {source, state: row.state, label: source + ' ' + labels[row.state]};
+    }),
     label: summaries.join(' · ') || '空闲',
     available: true,
     observedAt: now,
@@ -268,15 +272,19 @@ export class ActivityReader {
 }
 
 let lastQuery = 0
+let googleQuota = []
+let googleNotice = ''
 export async function readQuota(force = false) {
   if (force || Date.now() - lastQuery > 180000) {
     lastQuery = Date.now()
-    try {
-      const limits = await queryLimits()
-      if (limits.primary || limits.secondary)
-        quotaSnapshot = { at: Date.now(), limits }
-    } catch {
-      /* Session records also carry official quota snapshots. */
+    const [codex,google] = await Promise.allSettled([queryLimits(),queryGoogleWindows()])
+    if (codex.status === 'fulfilled' && (codex.value.primary || codex.value.secondary))
+      quotaSnapshot = {at:Date.now(),limits:codex.value}
+    if (google.status === 'fulfilled') {
+      googleQuota = google.value
+      googleNotice = ''
+    } else {
+      googleNotice = 'Google 额度刷新失败，请稍后重试。'
     }
   }
   const at = quotaSnapshot?.at
@@ -313,10 +321,12 @@ export async function readQuota(force = false) {
       stale: Date.now() - at > 300000
     })
   }
+  if (googleQuota.length && Date.now()-googleQuota[0].readAt < 600000) windows.push(...googleQuota)
   return {
-    agUsage: await readAgUsage(),
+
     ok: windows.length > 0,
-    accounts: [account],
+    accounts: [account, googleAccount],
+    googleNotice,
     windows,
     observedAt: at || Date.now(),
     error: '等待 Codex 更新订阅额度'

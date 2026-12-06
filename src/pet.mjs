@@ -1,6 +1,6 @@
 import { AnimationDirector } from './animation.mjs';
 import { quotaEntries } from './quota-display.mjs';
-import { providerIconSource, providerInitial } from './provider-icons.mjs';
+import { providerIconSource } from './provider-icons.mjs';
 
 const api = window.pet;
 const videos = [...document.querySelectorAll('video')];
@@ -23,47 +23,84 @@ let lastInteractive;
 let failureCount = 0;
 window.petDiagnostics = { loaded: false, errors: [], played: [], transparent: false };
 
-function describe() {
-  lights.dataset.visible = String(settings?.showBulbs !== false);
-  renderQuota();
-  lights.textContent = activity?.label || '读取任务状态中';
-  lights.title = lights.textContent;
+let statusKey;
+let quotaKey;
+const svgNamespace = 'http://www.w3.org/2000/svg';
 
+function describe() {
+  const sources = activity?.activeSources || [];
+  lights.hidden = settings?.showBulbs === false || !sources.length;
+  const key = JSON.stringify(sources);
+  if (key !== statusKey) {
+    statusKey = key;
+    lights.replaceChildren();
+    for (const {source, state, label} of sources) {
+      const mark = document.createElement('span');
+      mark.className = 'agent-status';
+      mark.dataset.state = state;
+      mark.title = label;
+      mark.setAttribute('aria-label', label);
+      mark.setAttribute('role', 'img');
+      const logo = document.createElement('img');
+      logo.src = providerIconSource(source === 'Antigravity' ? 'gemini-color' : 'openai');
+      logo.alt = '';
+      mark.append(logo);
+      lights.append(mark);
+    }
+  }
+  renderQuota();
 }
 
 function renderQuota() {
   const container = document.querySelector('#account-quotas');
-  if (settings?.showQuotas === false) { container.hidden = true; return; }
-  container.hidden = false;
-  const scrollOffset = container.scrollLeft;
+  container.hidden = settings?.showQuotas === false;
+  const windows = quotaEntries(quota, activity).filter(e => e.kind === 'subscription' &&
+    settings?.hiddenQuotas?.[e.key] !== true);
+  const entries = [];
+  for (const id of ['codex','antigravity']) {
+    const group = windows.filter(e => e.accountId === id && e.ringGroup !== 'other');
+    if (!group.length) continue;
+    const valid = group.filter(e => e.available);
+    const tightest = valid.sort((a,b) => a.remaining-b.remaining)[0] || group[0];
+    const title = group.map(e => e.label+' · '+(e.available ? '剩余 '+e.text : '等待刷新')).join('\n');
+    entries.push({...tightest,title});
+  }
+  const key = JSON.stringify(entries.map(e => [e.key,e.title,e.available,e.remaining]));
+  if (key === quotaKey) return;
+  quotaKey = key;
   container.replaceChildren();
-  for (const account of quotaEntries(quota, activity).filter(account => settings.hiddenQuotas?.[account.key] !== true)) {
+  for (const entry of entries) {
     const badge = document.createElement('span');
     badge.className = 'account-quota';
-    badge.classList.toggle('active', account.active);
-    badge.classList.toggle('unavailable', !account.available);
-    const source = providerIconSource(account.icon);
-    if (source) {
-      const logo = document.createElement('img');
-      logo.className = 'account-logo';
-      logo.src = source;
-      logo.alt = '';
-      badge.append(logo);
-    } else {
-      const logo = document.createElement('span');
-      logo.className = 'account-logo fallback';
-      logo.textContent = providerInitial(account);
-      badge.append(logo);
+    badge.dataset.provider = entry.accountId;
+    badge.classList.toggle('unavailable', !entry.available);
+    badge.tabIndex = 0;
+    badge.setAttribute('role','img');
+    const title = entry.title;
+    badge.title = title;
+    badge.setAttribute('aria-label', title);
+    const svg = document.createElementNS(svgNamespace,'svg');
+    svg.setAttribute('viewBox','0 0 40 40');
+    svg.setAttribute('aria-hidden','true');
+    for (const kind of ['track','fill']) {
+      const circle = document.createElementNS(svgNamespace,'circle');
+      for (const [name,value] of Object.entries({cx:'20',cy:'20',r:'17',pathLength:'100',class:kind})) circle.setAttribute(name,value);
+      if (kind === 'fill') {
+        const percent = entry.available ? Math.max(0,Math.min(100,entry.remaining)) : 0;
+        circle.setAttribute('stroke-dasharray',percent + ' ' + (100-percent));
+        if (!percent) circle.setAttribute('visibility','hidden');
+      }
+      svg.append(circle);
     }
+    const logo = document.createElement('img');
+    logo.src = providerIconSource(entry.icon) || providerIconSource('openai');
+    logo.alt = '';
     const value = document.createElement('span');
-    value.className = 'account-value';
-    value.textContent = account.windowName ? account.windowName+' '+account.text : account.text;
-    badge.append(value);
-    badge.title = `${account.label} · ${account.active ? '正在使用' : '当前未确认有请求使用'} · ${account.available ? '剩余 ' + account.text + (account.kind === 'balance' ? '（Magpie 缓存余额）' : '') : account.kind === 'balance' ? '余额待刷新' : '额度待刷新'}`;
-    badge.setAttribute('aria-label', badge.title);
+    value.className = 'ring-value';
+    value.textContent = entry.available ? entry.text : '—';
+    badge.append(svg,logo,value);
     container.append(badge);
   }
-  container.scrollLeft = scrollOffset;
 }
 
 async function play(name) {

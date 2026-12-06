@@ -71,7 +71,8 @@ function renderQuota(quota) {
       api.setting('hiddenQuotas', hiddenQuotas);
       renderQuota(quota);
     };
-    head.append(icon, name, remaining, toggle);
+    head.append(icon, name, remaining);
+    if (entry.ringGroup !== 'other') head.append(toggle);
     row.append(head);
     if (entry.kind === 'subscription') {
       const meter = document.createElement('div');
@@ -95,12 +96,8 @@ function renderQuota(quota) {
   }
   const stale = quota.observedAt && Date.now() - quota.observedAt > 240000;
   document.querySelector('#quota-time').textContent = quota.observedAt ?
-    `${quota.ok ? (quota.cachedAt ? '显示最近成功缓存' : 'Codex 订阅额度') : '查询未成功'} · ${new Date(quota.observedAt).toLocaleTimeString('zh-CN')}${stale ? ' · 请刷新' : ''}。定期刷新；右侧开关控制桌面徽章。` : '正在读取订阅额度…';
-  const u = quota.agUsage;
-  const n = value => value.toLocaleString('zh-CN');
-  document.querySelector('#usage').textContent = u
-    ? `Antigravity 今日用量（本机） · 输入 ${n(u.input)} · 输出 ${n(u.output)} · 缓存读取 ${n(u.cacheRead)} token · ${n(u.responses)} 次模型响应`
-    : 'Antigravity 本机用量暂不可读';
+    `${quota.ok ? (quota.cachedAt ? '显示最近成功缓存' : '订阅额度') : '查询未成功'} · ${new Date(quota.observedAt).toLocaleTimeString('zh-CN')}${stale ? ' · 请刷新' : ''}。定期刷新；右侧开关控制桌面徽章。` : '正在读取订阅额度…';
+  document.querySelector('#usage').textContent = quota.googleNotice || '';
 
 }
 

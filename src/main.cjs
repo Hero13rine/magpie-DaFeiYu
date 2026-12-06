@@ -128,7 +128,7 @@ function menuItems() {
     { type: 'separator' },
     { label: '额度与设置…', click: showPanel },
     { label: '跟随任务动作', type: 'checkbox', checked: settings.followTasks, click: item => changeSetting('followTasks', item.checked) },
-    { label: '显示任务状态文字', type: 'checkbox', checked: settings.showBulbs, click: item => changeSetting('showBulbs', item.checked) },
+    { label: '显示任务状态图标', type: 'checkbox', checked: settings.showBulbs, click: item => changeSetting('showBulbs', item.checked) },
     { label: '显示账号额度', type: 'checkbox', checked: settings.showQuotas, click: item => changeSetting('showQuotas', item.checked) },
     { label: '随机玩耍', type: 'checkbox', checked: settings.active, click: item => changeSetting('active', item.checked) },
     { label: '暂停动画', type: 'checkbox', checked: settings.paused, click: item => changeSetting('paused', item.checked) },
@@ -314,36 +314,19 @@ else {
         })`);
         const transitions = [];
         for (const state of ['idle','working','waiting','working','success','error','canceled']) {
-          const sample = { ...activity, local:true, state, eventId:'qa-'+state, label:'Codex '+state };
+          const sample = { ...activity, local:true, state, eventId:'qa-'+state, label:'Codex '+state, activeSources:['working','waiting'].includes(state)?[{source:'Codex',state,label:'Codex '+state}]:[] };
           petWindow.webContents.send('activity', sample);
           await new Promise(resolve => setTimeout(resolve, 600));
           const video = await petWindow.webContents.executeJavaScript(
             "decodeURIComponent([...document.querySelectorAll('video')].find(v=>v.style.opacity==='1').currentSrc.split('/').pop())");
-          transitions.push({state, video});
+          const status = await petWindow.webContents.executeJavaScript("({hidden:document.querySelector('#request-lights').hidden, icons:document.querySelectorAll('.agent-status img').length,text:document.querySelector('#request-lights').textContent})");
+          transitions.push({state, video, status});
         }
-        const accountBadges = [];
-        for (const count of [0, 1, quota.accounts?.length || 0]) {
-          petWindow.webContents.send('activity', { ...activity, available: true, observedAt: Date.now(), activeCount: count,
-            activeAccountIds: (quota.accounts || []).slice(0, count).map(account => account.accountId) });
-          await new Promise(resolve => setTimeout(resolve, 100));
-          accountBadges.push({ expectedActive: count, badges: await petWindow.webContents.executeJavaScript(
-            '[...document.querySelectorAll(".account-quota")].map(badge => ({ text: badge.textContent, active: badge.classList.contains("active"), color: getComputedStyle(badge).color }))') });
-          if (count === 1) {
-            mkdirSync(qaDirectory, { recursive: true });
-            writeFileSync(path.join(qaDirectory, 'account-colors.png'), (await petWindow.webContents.capturePage()).toPNG());
-          }
-        }
-        const accountLayout = await petWindow.webContents.executeJavaScript(`(() => {
-          const row = document.querySelector('#account-quotas');
-          const sample = row.firstElementChild;
-          if (!sample) return { available: false };
-          while (row.children.length < 12) row.append(sample.cloneNode(true));
-          const boxes = [...row.children].map(badge => badge.getBoundingClientRect());
-          const aboveStatus = row.getBoundingClientRect().bottom <= document.querySelector('#request-lights').getBoundingClientRect().top;
-          row.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, cancelable: true }));
-          return { available: true, sameRow: boxes.every(box => box.top === boxes[0].top), aboveStatus,
-            scrollable: row.scrollWidth > row.clientWidth, wheelScrolls: row.scrollLeft > 0, count: boxes.length };
-        })()`);
+        const accountBadges = await petWindow.webContents.executeJavaScript(`[...document.querySelectorAll('.account-quota')].map(b=>({label:b.title,arc:b.querySelector('.fill').getAttribute('stroke-dasharray'), numberVisible:getComputedStyle(b.querySelector('.ring-value')).display!=='none'}))`);
+        const center = await petWindow.webContents.executeJavaScript(`(() => {const r=document.querySelector('.account-quota')?.getBoundingClientRect(); return r?{x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}:null})()`);
+        if(center) petWindow.webContents.sendInputEvent({type:'mouseMove',...center});
+        await new Promise(resolve=>setTimeout(resolve,250));
+        const accountLayout = await petWindow.webContents.executeJavaScript(`({hoverValue:[...document.querySelectorAll('.account-quota:hover .ring-value')].filter(e=>getComputedStyle(e).display!=='none').map(e=>e.textContent)})`);
         petWindow.webContents.send('quota', quota);
         petWindow.webContents.send('activity', activity);
         changeSetting('paused', originalPaused);
