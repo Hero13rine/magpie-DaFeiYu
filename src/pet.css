@@ -26,7 +26,16 @@ video { filter: saturate(1.48) brightness(1.065) contrast(1.035); }
 .ring-cluster:is(:hover,:focus-visible) .ring-value:not(:empty) { display:grid; }
 .ring-cluster:is(:hover,:focus-visible):has(.ring-value:not(:empty)) img { visibility:hidden; }
 .ring-cluster:focus-visible { outline:2px solid var(--ink); outline-offset:2px; border-radius:50%; }
-.ring-cluster:is([data-state="working"],[data-state="thinking"]) .account-quota:first-child::after { content:""; pointer-events:none; position:absolute; inset:-2px; border-radius:50%; border:2px solid transparent; border-top-color:#006cff; border-right-color:#006cff; animation:orbit 2s linear infinite; }
-.ring-cluster[data-state="waiting"] .account-quota:first-child::after { content:""; position:absolute; right:0; top:-2px; width:10px; height:10px; border-radius:50%; border:1px solid #bc8b35; background:linear-gradient(to right,#aa7126 35%,transparent 35% 65%,#aa7126 65%) center/5px 6px no-repeat,#fff3d3; }
+.ring-cluster:is([data-state="working"],[data-state="thinking"]) .account-quota:first-child::after {
+  content:""; pointer-events:none; position:absolute; inset:-3px;
+  background:url("./running-arc.svg") center / contain no-repeat;
+  animation:orbit 2s linear infinite;
+}
+.ring-cluster[data-state="waiting"] .account-quota:first-child::after {
+  content:""; pointer-events:none; position:absolute; right:-1px; top:-2px;
+  width:12px; height:12px; border-radius:50%; border:1px solid #fff;
+  background:linear-gradient(to right,#fff 34%,transparent 34% 66%,#fff 66%) center/6px 7px no-repeat,#ed4315;
+  box-shadow:0 1px 2px #8b23094d;
+}
 @keyframes orbit { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion:reduce) { .ring-cluster .account-quota::after {animation:none !important;} }
