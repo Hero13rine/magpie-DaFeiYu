@@ -25,7 +25,6 @@ let activity = { state: 'unknown', label: '正在读取任务状态', available:
 let quotaQuery;
 let lastQuotaAttempt = 0;
 let dragState;
-let momentum;
 let lastInteractive = false;
 let contentHeight = null;
 const timers = [];
@@ -54,7 +53,6 @@ function clampPosition(position, display) {
 }
 
 function recenter() {
-  momentum = null;
   dragState = null;
   const area = screen.getPrimaryDisplay().workArea;
   const dimensions = windowSize();
@@ -109,7 +107,6 @@ function changeSetting(key, value) {
       .slice(0, 500));
   }
   else return;
-  momentum = null;
   dragState = null;
   const position = clampPosition({ x: petWindow.getBounds().x, y: petWindow.getBounds().y });
   petWindow.setBounds({ ...position, ...windowSize() });
@@ -162,36 +159,12 @@ async function refreshQuota(force = false) {
   return quotaQuery;
 }
 
-function moveTick() {
-  if (!petWindow || petWindow.isDestroyed() || !petWindow.isVisible()) return;
-  const cursor = screen.getCursorScreenPoint();
-  if (dragState) {
-    const now = Date.now();
-    const elapsed = Math.max(1, now - dragState.lastTime);
-    dragState.velocity = { x: (cursor.x - dragState.last.x) * 1000 / elapsed, y: (cursor.y - dragState.last.y) * 1000 / elapsed };
-    if (cursor.x !== dragState.last.x || cursor.y !== dragState.last.y) dragState.lastMoved = now;
-    dragState.last = cursor;
-    dragState.lastTime = now;
-    const position = clampPosition({ x: cursor.x - dragState.offset.x, y: cursor.y - dragState.offset.y }, screen.getDisplayNearestPoint(cursor));
-    petWindow.setPosition(position.x, position.y);
-  } else if (momentum) {
-    momentum.velocityY += 1400 * 0.016;
-    momentum.x += momentum.velocityX * 0.016;
-    momentum.y += momentum.velocityY * 0.016;
-    const position = clampPosition(momentum, momentum.display);
-    if (position.x !== Math.round(momentum.x)) momentum.velocityX *= -0.65;
-    if (position.y !== Math.round(momentum.y)) {
-      momentum.velocityY *= -0.55;
-      momentum.velocityX *= 0.82;
-    }
-    momentum.x = position.x;
-    momentum.y = position.y;
-    petWindow.setPosition(position.x, position.y);
-    if (Date.now() - momentum.started > 4500 || (Math.abs(momentum.velocityY) < 24 && Math.abs(momentum.velocityX) < 15)) {
-      momentum = null;
-      persistPosition();
-    }
-  }
+function moveTick(point) {
+  if (!dragState || !petWindow || petWindow.isDestroyed()) return;
+  const cursor = point || screen.getCursorScreenPoint();
+  const next = clampPosition({ x: cursor.x - dragState.x, y: cursor.y - dragState.y }, screen.getDisplayNearestPoint(cursor));
+  const bounds = petWindow.getBounds();
+  if (next.x !== bounds.x || next.y !== bounds.y) petWindow.setPosition(next.x, next.y);
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -259,21 +232,16 @@ else {
       lastInteractive = value;
       petWindow.setIgnoreMouseEvents(!value, { forward: true });
     });
-    ipcMain.on('drag', (event, phase) => {
+    ipcMain.on('drag', (event, phase, point) => {
       if (event.sender !== petWindow.webContents || settings.locked) return;
+      if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return;
       if (phase === 'start') {
-        const cursor = screen.getCursorScreenPoint();
         const bounds = petWindow.getBounds();
-        momentum = null;
-        dragState = { offset: { x: cursor.x - bounds.x, y: cursor.y - bounds.y }, last: cursor, lastTime: Date.now(), lastMoved: Date.now(), velocity: { x: 0, y: 0 } };
+        dragState = { x: point.x - bounds.x, y: point.y - bounds.y };
         petWindow.setIgnoreMouseEvents(false);
-      } else if (phase === 'end' && dragState) {
-        const velocity = dragState.velocity;
-        const bounds = petWindow.getBounds();
-        if (Date.now() - dragState.lastMoved < 120 && Math.hypot(velocity.x, velocity.y) > 200) {
-          momentum = { x: bounds.x, y: bounds.y, velocityX: Math.max(-2000, Math.min(2000, velocity.x)), velocityY: Math.max(-2000, Math.min(2000, velocity.y)),
-            started: Date.now(), display: screen.getDisplayNearestPoint(screen.getCursorScreenPoint()) };
-        }
+        moveTick();
+      } else if ((phase === 'end' || phase === 'cancel') && dragState) {
+        if (phase === 'end') moveTick(point);
         dragState = null;
         petWindow.setIgnoreMouseEvents(!lastInteractive, { forward: true });
         persistPosition();
@@ -319,28 +287,52 @@ else {
           await new Promise(resolve => setTimeout(resolve, 600));
           const video = await petWindow.webContents.executeJavaScript(
             "decodeURIComponent([...document.querySelectorAll('video')].find(v=>v.style.opacity==='1').currentSrc.split('/').pop())");
-          const status = await petWindow.webContents.executeJavaScript("({hidden:document.querySelector('#request-lights').hidden, icons:document.querySelectorAll('.agent-status img').length,text:document.querySelector('#request-lights').textContent})");
+          const status = await petWindow.webContents.executeJavaScript("({states:[...document.querySelectorAll('.ring-cluster')].map(n=>n.dataset.state),separateStatus:Boolean(document.querySelector('#request-lights'))})");
           transitions.push({state, video, status});
         }
-        const accountBadges = await petWindow.webContents.executeJavaScript(`[...document.querySelectorAll('.account-quota')].map(b=>({label:b.title,arc:b.querySelector('.fill').getAttribute('stroke-dasharray'), numberVisible:getComputedStyle(b.querySelector('.ring-value')).display!=='none'}))`);
-        const center = await petWindow.webContents.executeJavaScript(`(() => {const r=document.querySelector('.account-quota')?.getBoundingClientRect(); return r?{x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}:null})()`);
-        if(center) petWindow.webContents.sendInputEvent({type:'mouseMove',...center});
-        await new Promise(resolve=>setTimeout(resolve,250));
-        const accountLayout = await petWindow.webContents.executeJavaScript(`({hoverValue:[...document.querySelectorAll('.account-quota:hover .ring-value')].filter(e=>getComputedStyle(e).display!=='none').map(e=>e.textContent)})`);
+        const accountBadges = await petWindow.webContents.executeJavaScript(`[...document.querySelectorAll('.account-quota')].map(b=>{const r=b.getBoundingClientRect();return {provider:b.dataset.provider,width:r.width,period:b.dataset.period,x:r.x+r.width/2,y:r.y+r.height/2,color:getComputedStyle(b.querySelector('.fill')).stroke};})`);
+        const target = accountBadges.find(b => b.period === '5h');
+        let accountLayout = {};
+        if (target) {
+          const point={x:Math.round(target.x),y:Math.round(target.y)};
+          const readout = ()=>petWindow.webContents.executeJavaScript(`(()=>{const group=document.querySelector('.ring-cluster[data-provider="${target.provider}"]');const n=group.querySelector('.ring-value');return {selected:group.dataset.selected,text:n.textContent,hover:group.matches(':hover'),focus:group.matches(':focus-visible'),visible:getComputedStyle(n).display!=='none'}})()`);
+          await petWindow.webContents.executeJavaScript('document.activeElement?.blur()');
+          petWindow.webContents.sendInputEvent({type:'mouseMove',x:35,y:70});
+          await new Promise(resolve=>setTimeout(resolve,120));
+          accountLayout.idle=await readout();
+          petWindow.webContents.sendInputEvent({type:'mouseMove',...point});
+          await new Promise(resolve=>setTimeout(resolve,120));
+          accountLayout.before=await readout();
+          for(const field of ['after','again']){
+            petWindow.webContents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...point});
+            petWindow.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...point});
+            await new Promise(resolve=>setTimeout(resolve,120));
+            accountLayout[field]=await readout();
+          }
+        }
         petWindow.webContents.send('quota', quota);
         petWindow.webContents.send('activity', activity);
         changeSetting('paused', originalPaused);
         const report = await petWindow.webContents.executeJavaScript('window.petDiagnostics');
         const originalBounds = petWindow.getBounds();
+        const anchor = { x: originalBounds.x+100, y: originalBounds.y+60 };
+        const release = { x: anchor.x-35, y: anchor.y-15 };
+        await petWindow.webContents.executeJavaScript("window.pet.drag('start',"+JSON.stringify(anchor)+");window.pet.drag('end',"+JSON.stringify(release)+")");
+        await new Promise(resolve=>setTimeout(resolve,100));
+        const drop = petWindow.getBounds();
+        await new Promise(resolve=>setTimeout(resolve,350));
+        const settled = petWindow.getBounds();
+        const expected = clampPosition({x:originalBounds.x-35,y:originalBounds.y-15},screen.getDisplayNearestPoint(release));
+        const dragCheck = {atRelease:drop.x===expected.x && drop.y===expected.y, stayed:drop.x===settled.x && drop.y===settled.y};
         const workArea = screen.getPrimaryDisplay().workArea;
         const requested = clampPosition({ x: workArea.x + workArea.width, y: originalBounds.y }, screen.getPrimaryDisplay());
         petWindow.setPosition(requested.x, requested.y);
         await new Promise(resolve => setTimeout(resolve, 300));
         const edge = { requested, actual: petWindow.getBounds(), workArea };
         petWindow.setBounds(originalBounds);
-        const ui = await petWindow.webContents.executeJavaScript('({ filter: getComputedStyle(document.querySelector("video")).filter, status: document.querySelector("#request-lights").getAttribute("aria-label") })');
+        const ui = await petWindow.webContents.executeJavaScript('({ filter: getComputedStyle(document.querySelector("video")).filter, status: document.querySelector(".ring-cluster")?.dataset.state })');
         mkdirSync(qaDirectory, { recursive: true });
-        writeFileSync(path.join(qaDirectory, 'smoke.json'), JSON.stringify({ report, activity, quota, edge, ui, controls, contextMenuOpened, transitions, accountBadges, accountLayout }, null, 2));
+        writeFileSync(path.join(qaDirectory, 'smoke.json'), JSON.stringify({ report, activity, quota, edge, dragCheck, ui, controls, contextMenuOpened, transitions, accountBadges, accountLayout }, null, 2));
         const image = await petWindow.webContents.capturePage();
         writeFileSync(path.join(qaDirectory, 'pet.png'), image.toPNG());
         if (panelWindow) {

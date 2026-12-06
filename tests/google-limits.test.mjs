@@ -7,7 +7,7 @@ test('official Google quota fractions preserve zero, 5h and weekly windows; disa
     {id:'gemini-weekly',window:'weekly',remaining_fraction:.83},
     {id:'unknown',window:'weekly'}, {id:'off',remaining_fraction:1,disabled:true}
   ];
-  const w=googleWindows({status:'SUCCESS',command:{name:'usage',data:{groups:[{name:'Gemini Models',buckets}]}}},123);
-  assert.deepEqual(w.map(x=>[x.windowName,x.remaining,x.ringGroup]),[['Gemini 5小时',0,'gemini'],['Gemini 每周',83,'gemini']]);
+  const w=googleWindows({status:'SUCCESS',command:{name:'usage',data:{groups:[{name:'Gemini Models',buckets},{name:'Claude and GPT models',buckets:[{id:'3p-5h',window:'5h',remaining_fraction:.5}]}]}}},123);
+  assert.deepEqual(w.map(x=>[x.windowName,x.remaining,x.ringGroup]),[['Antigravity · Gemini 5小时',0,'gemini'],['Antigravity · Gemini 每周',83,'gemini']]);
   assert.equal(w[0].resetsAt,null);
 });

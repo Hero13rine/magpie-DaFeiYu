@@ -4,7 +4,6 @@ import { providerIconSource } from './provider-icons.mjs';
 
 const api = window.pet;
 const videos = [...document.querySelectorAll('video')];
-const lights = document.querySelector('#request-lights');
 const stage = document.querySelector('#stage');
 const hitCanvas = document.createElement('canvas');
 hitCanvas.width = 256;
@@ -23,62 +22,73 @@ let lastInteractive;
 let failureCount = 0;
 window.petDiagnostics = { loaded: false, errors: [], played: [], transparent: false };
 
-let statusKey;
 let quotaKey;
+const selectedPeriods = new Map();
 const svgNamespace = 'http://www.w3.org/2000/svg';
 
-function describe() {
-  const sources = activity?.activeSources || [];
-  lights.hidden = settings?.showBulbs === false || !sources.length;
-  const key = JSON.stringify(sources);
-  if (key !== statusKey) {
-    statusKey = key;
-    lights.replaceChildren();
-    for (const {source, state, label} of sources) {
-      const mark = document.createElement('span');
-      mark.className = 'agent-status';
-      mark.dataset.state = state;
-      mark.title = label;
-      mark.setAttribute('aria-label', label);
-      mark.setAttribute('role', 'img');
-      const logo = document.createElement('img');
-      logo.src = providerIconSource(source === 'Antigravity' ? 'gemini-color' : 'openai');
-      logo.alt = '';
-      mark.append(logo);
-      lights.append(mark);
-    }
-  }
-  renderQuota();
-}
+function describe() { renderQuota(); }
 
 function renderQuota() {
   const container = document.querySelector('#account-quotas');
-  container.hidden = settings?.showQuotas === false;
-  const windows = quotaEntries(quota, activity).filter(e => e.kind === 'subscription' &&
-    settings?.hiddenQuotas?.[e.key] !== true);
-  const entries = [];
-  for (const id of ['codex','antigravity']) {
-    const group = windows.filter(e => e.accountId === id && e.ringGroup !== 'other');
-    if (!group.length) continue;
-    const valid = group.filter(e => e.available);
-    const tightest = valid.sort((a,b) => a.remaining-b.remaining)[0] || group[0];
-    const title = group.map(e => e.label+' · '+(e.available ? '剩余 '+e.text : '等待刷新')).join('\n');
-    entries.push({...tightest,title});
+  const windows = settings?.showQuotas === false ? [] : quotaEntries(quota, activity)
+    .filter(e => e.kind === 'subscription' && settings?.hiddenQuotas?.[e.key] !== true);
+  const sources = settings?.showBulbs === false ? [] : activity?.activeSources || [];
+  const groups = [];
+  for (const [id, source, icon] of [['codex','Codex','openai'],['antigravity','Antigravity','gemini-color']]) {
+    const state = sources.find(s => s.source === source);
+    const entries = windows.filter(e => e.accountId === id).sort((a,b) => Number(a.period==='5h')-Number(b.period==='5h'));
+    if (!entries.length && !state) continue;
+    if (!entries.length) entries.push({icon,accountId:id,label:source,activityOnly:true});
+    groups.push({id,state,entries});
   }
-  const key = JSON.stringify(entries.map(e => [e.key,e.title,e.available,e.remaining]));
+  const key = JSON.stringify(groups.map(g=>[g.id,g.state?.state,g.entries.map(e=>[e.key,e.period,e.available,e.remaining])]));
   if (key === quotaKey) return;
   quotaKey = key;
   container.replaceChildren();
-  for (const entry of entries) {
+  for (const group of groups) {
+    const cluster = document.createElement('span');
+    cluster.className = 'ring-cluster';
+    cluster.dataset.state = group.state?.state || 'idle';
+    cluster.dataset.provider = group.id;
+    for (const entry of group.entries) addRing(cluster, entry);
+    const readout = document.createElement('span');
+    readout.className = 'ring-value';
+    readout.setAttribute('aria-hidden','true');
+    cluster.append(readout);
+    const selectable = group.entries.length > 1;
+    cluster.tabIndex = 0;
+    cluster.setAttribute('role',selectable ? 'button' : 'img');
+    const updateSelection = index => {
+      const e = group.entries[index];
+      selectedPeriods.set(group.id, e.period);
+      cluster.dataset.selected = e.period || '';
+      readout.textContent = e.activityOnly ? '' : e.available ? e.text : '—';
+      const title = [e.label, e.activityOnly ? '' : e.available ? '剩余 '+e.text : '额度待刷新',
+        group.state?.label, selectable ? '单击切换额度窗口' : ''].filter(Boolean).join(' · ');
+      cluster.title = title;
+      cluster.setAttribute('aria-label',title);
+    };
+    let index = Math.max(0, group.entries.findIndex(e => e.period === selectedPeriods.get(group.id)));
+    updateSelection(index);
+    if (selectable) {
+      const cycle = () => { index = (index+1)%group.entries.length; updateSelection(index); };
+      cluster.addEventListener('click',cycle);
+      cluster.addEventListener('keydown',event => {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); cycle(); }
+      });
+    }
+    container.append(cluster);
+  }
+}
+
+function addRing(cluster, entry) {
     const badge = document.createElement('span');
     badge.className = 'account-quota';
     badge.dataset.provider = entry.accountId;
     badge.classList.toggle('unavailable', !entry.available);
-    badge.tabIndex = 0;
-    badge.setAttribute('role','img');
-    const title = entry.title;
-    badge.title = title;
-    badge.setAttribute('aria-label', title);
+    badge.setAttribute('aria-hidden','true');
+    badge.dataset.period = entry.period || '';
+    badge.classList.toggle('activity-only', Boolean(entry.activityOnly));
     const svg = document.createElementNS(svgNamespace,'svg');
     svg.setAttribute('viewBox','0 0 40 40');
     svg.setAttribute('aria-hidden','true');
@@ -95,12 +105,8 @@ function renderQuota() {
     const logo = document.createElement('img');
     logo.src = providerIconSource(entry.icon) || providerIconSource('openai');
     logo.alt = '';
-    const value = document.createElement('span');
-    value.className = 'ring-value';
-    value.textContent = entry.available ? entry.text : '—';
-    badge.append(svg,logo,value);
-    container.append(badge);
-  }
+    badge.append(svg,logo);
+    cluster.append(badge);
 }
 
 async function play(name) {
@@ -201,21 +207,21 @@ stage.addEventListener('pointermove', event => {
   if (!pointerStart || settings.locked || dragging) return;
   if (Math.hypot(event.screenX - pointerStart.x, event.screenY - pointerStart.y) > 5) {
     dragging = true;
-    api.drag('start');
+    api.drag('start', pointerStart);
     play(director.select('被鼠标拖拽悬空反馈', true));
   }
 });
-stage.addEventListener('pointerup', () => {
+stage.addEventListener('pointerup', event => {
   if (!pointerStart) return;
-  if (dragging) { api.drag('end'); dragging = false; play(director.next()); }
+  if (dragging) { api.drag('end', {x:event.screenX,y:event.screenY}); dragging = false; play(director.next()); }
   else {
     const options = director.catalog.clicks.filter(name => name !== director.current);
     play(director.select(options[Math.floor(Math.random() * options.length)], true));
   }
   pointerStart = null;
 });
-stage.addEventListener('lostpointercapture', () => {
-  if (dragging) { api.drag('end'); dragging = false; }
+stage.addEventListener('lostpointercapture', event => {
+  if (dragging) { api.drag('cancel', pointerStart || {x:0,y:0}); dragging = false; }
   pointerStart = null;
 });
 stage.addEventListener('contextmenu', event => { event.preventDefault(); api.menu(); });

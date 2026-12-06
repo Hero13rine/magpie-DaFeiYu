@@ -10,14 +10,15 @@ export function googleWindows(report, readAt) {
   if (report.status !== 'SUCCESS' || report.command?.name !== 'usage') throw new Error('Google 额度暂不可用');
   const windows = [];
   for (const group of report.command.data?.groups || []) {
+    if (group.name !== 'Gemini Models') continue;
     for (const b of group.buckets || []) {
       const n = b.remaining_fraction;
-      if (!b.id || b.disabled || !Number.isFinite(n) || n < 0 || n > 1) continue;
+      if (!b.id?.startsWith('gemini-') || b.disabled || !Number.isFinite(n) || n < 0 || n > 1) continue;
       const window = {weekly:'每周','5h':'5小时'}[b.window] || b.name;
-      const modelGroup = group.name === 'Gemini Models' ? 'Gemini' : group.name;
+      const modelGroup = 'Antigravity · Gemini';
       const reset = Date.parse(b.reset_time);
       windows.push({...googleAccount,key:'google-'+b.id,windowName:modelGroup+' '+window,
-        label:modelGroup+' '+window, ringGroup:b.id.startsWith('gemini-')?'gemini':'other',
+        label:modelGroup+' '+window, period:b.window, ringGroup:'gemini',
         remaining:n*100,used:(1-n)*100,readAt,resetsAt:reset>0?reset/1000:null});
     }
   }

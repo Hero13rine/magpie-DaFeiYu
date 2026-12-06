@@ -7,7 +7,7 @@ contextBridge.exposeInMainWorld('pet', {
   panel: () => ipcRenderer.send('panel'),
   refreshQuota: () => ipcRenderer.invoke('quota-refresh'),
   setting: (key, value) => ipcRenderer.send('setting', key, value),
-  drag: phase => ipcRenderer.send('drag', phase),
+  drag: (phase, point) => ipcRenderer.send('drag', phase, point),
   interactive: value => ipcRenderer.send('interactive', value),
   openRepository: () => ipcRenderer.send('open-repository'),
   resize: height => ipcRenderer.send('resize', height),

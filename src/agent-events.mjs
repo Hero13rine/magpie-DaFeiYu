@@ -312,6 +312,7 @@ export async function readQuota(force = false) {
     windows.push({
       ...account,
       key: 'codex-' + minutes,
+      period: minutes === 300 ? '5h' : minutes === 10080 ? 'weekly' : String(minutes),
       windowName: name,
       label: 'Codex ' + name,
       remaining: Math.max(0, 100 - w.used_percent),

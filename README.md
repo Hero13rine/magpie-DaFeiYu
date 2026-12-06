@@ -3,7 +3,7 @@
 这个分支将 Codex 和 Antigravity 的任务状态映射到大肥鱼的动作。两款客户端分别使用自己的订阅。当前 Mac 上的应用安装在 `/Applications/蓝色大肥鱼.app`。
 
 - Codex 使用本地会话事件和 `PermissionRequest` hook。打开 Codex 的「设置 → Hooks」可以检查审批观察器。订阅额度通过官方 `account/rateLimits/read` 读取，历史快照标有数据时间。
-- Antigravity 使用官方全局 hooks 和本地会话摘要。普通工具执行显示工作，`ask_question` 显示等待。Google 订阅剩余比例取自 Google 官方 Antigravity CLI 的 `agy usage --json`。桌面每个服务显示一个圆环（Google 使用 Gemini 模型组），悬停显示较紧窗口的百分比。右键鱼身 →「额度与设置…」查看全部窗口。官方 CLI 位于 `~/Library/Application Support/BlueDaFeiYu-Codex/bin/agy`。
+- Antigravity 使用官方全局 hooks 和本地会话摘要。普通工具执行显示工作，`ask_question` 显示等待。Google 订阅剩余比例取自 Google 官方 Antigravity CLI 的 `agy usage --json`。桌面用同心圆外环表示周额度、内环表示 5 小时额度，悬停查看当前百分比，单击整组切换周额度和 5 小时额度。Antigravity 只取 Gemini 模型组。工作时主环外沿旋转，待确认时显示暂停标记。拖动松手即停。右键鱼身 →「额度与设置…」查看全部窗口。官方 CLI 位于 `~/Library/Application Support/BlueDaFeiYu-Codex/bin/agy`。
 - 本机 hooks 指向本仓库的 `scripts/pet-hook.py`。移动源码后应更新两个客户端中的命令路径并重新审查。初次配置可执行 `python3 scripts/install-observers.py`。
 - `npm run build` 生成动作目录，`npm test` 检查状态切换，`npm run check` 校验动画素材。下方保留上游发行说明。
 
